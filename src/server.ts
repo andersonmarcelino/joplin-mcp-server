@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { ToolError } from "./lib/tools/index.js"
 import type { JoplinServerManager } from "./server-core.js"
+import { handleUpload } from "./upload-route.js"
 
 declare const __VERSION__: `${number}.${number}.${number}`
 
@@ -34,8 +35,9 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
     name: "joplin-mcp-server",
     version: __VERSION__,
     enableIntrospection: false,
-    // A note created with an inline image_data_url can be several MB. 10 MiB matches what FastMCP accepted.
-    maxRequestBodySize: 10 * 1024 * 1024,
+    // A note created with an inline image_data_url can be several MB, and POST /upload takes files up to 25 MiB.
+    // The upload route also enforces its own limit while reading.
+    maxRequestBodySize: 27 * 1024 * 1024,
   })
 
   // Add list_notebooks tool
@@ -220,13 +222,15 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
   server.addTool({
     name: "attach_file",
     description:
-      "Attach a file to a note and add a link to it at the end of the note. Give source_url (a public http/https " +
-      "link; the practical choice for anything beyond a few KB) or data_base64 (small files only).",
+      "Attach a file to a note and add a link to it at the end of the note. Give exactly one source: upload_id " +
+      "(a file sent to this server's POST /upload, the reliable way for any real file), source_url (a public " +
+      "http/https link) or data_base64 (tiny files only: long base64 written by a model gets corrupted).",
     parameters: z.object({
       note_id: z.string().describe("ID of the note"),
       filename: z.string().optional().describe("File name with extension, e.g. ticket.pdf"),
       source_url: z.string().optional().describe("Public http/https URL to fetch the file from"),
-      data_base64: z.string().optional().describe("Base64 file content (small files only)"),
+      data_base64: z.string().optional().describe("Base64 file content (tiny files only; prefer upload_id)"),
+      upload_id: z.string().optional().describe("ID returned by this server's POST /upload endpoint"),
       mime_type: z.string().optional().describe("MIME type; guessed from the file name when omitted"),
     }),
     execute: (args) => runWithUserError(() => manager.attachFile(args)),
@@ -238,6 +242,14 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
     description: "Trigger a Joplin sync to push/pull changes with the configured sync target",
     parameters: z.object({}),
     execute: () => runWithUserError(() => manager.sync()),
+  })
+
+  // POST /upload: files reach attach_file without their bytes passing through the model. Only HTTP mode serves it.
+  server.addRoute({
+    method: ["POST", "PUT"],
+    path: "/upload",
+    protected: false,
+    handler: (c) => handleUpload(c.req.raw, manager),
   })
 
   return server

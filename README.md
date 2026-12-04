@@ -302,6 +302,26 @@ Find your Windows IP with `ipconfig` on Windows or `cat /etc/resolv.conf | grep 
 | `delete_folder`  | Delete a notebook (requires confirmation)        |
 | `sync`           | Trigger sync (auto-syncs every 5 min by default) |
 
+### Uploading files (HTTP mode)
+
+`attach_file` can take base64, but a model writing out a long base64 string corrupts it. For real files, send
+the file to the server first and pass the returned `upload_id` to `attach_file`:
+
+```bash
+# Raw body, named by ?filename= (or an X-Filename header, percent-encoded)
+curl --data-binary @ticket.pdf "http://localhost:3000/upload?filename=ticket.pdf"
+
+# Or a multipart form with a "file" field
+curl -F file=@ticket.pdf http://localhost:3000/upload
+
+# Add ?note_id=... to attach it to that note right away
+curl --data-binary @ticket.pdf "http://localhost:3000/upload?filename=ticket.pdf&note_id=58a0a29f68bc4141b49c99f5d367638a"
+```
+
+The answer is JSON with the `upload_id`. Uploads stay in memory only (nothing is written to disk), expire
+after 15 minutes, can be used once, and are capped at 25 MB each and 200 MB in total. The endpoint has no
+authentication of its own, like `/mcp`: put the same auth proxy in front of both before exposing the server.
+
 ## Development
 
 ```bash

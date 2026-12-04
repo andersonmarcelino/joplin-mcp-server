@@ -9,6 +9,8 @@ const manager: Record<string, ReturnType<typeof vi.fn>> = {
   readNote: vi.fn(),
   searchNotes: vi.fn(),
   downloadAttachment: vi.fn(),
+  storeUpload: vi.fn(),
+  attachFile: vi.fn(),
 }
 
 vi.stubGlobal("__VERSION__", "9.9.9")
@@ -79,6 +81,24 @@ describe("Joplin MCP server (somamcp)", () => {
       { type: "text", text: "Attachment: scan.pdf" },
       { type: "image", data: "AAAA", mimeType: "image/png" },
     ])
+  })
+
+  it("serves POST /upload next to the MCP endpoint", async () => {
+    manager.storeUpload.mockReturnValue({
+      upload_id: "abc",
+      filename: "ticket.pdf",
+      mime: "application/pdf",
+      size: 4,
+      expires_in_seconds: 900,
+    })
+
+    const response = await server.fetch(
+      new Request("http://joplin.test/upload?filename=ticket.pdf", { method: "POST", body: "%PDF" }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ upload_id: "abc" })
+    expect(manager.storeUpload).toHaveBeenCalledWith(expect.any(Uint8Array), "ticket.pdf", "application/pdf")
   })
 
   it("passes tool arguments through and returns the tool's text", async () => {

@@ -7,6 +7,8 @@ import {
   MAX_FILE_BYTES,
   mimeFromFilename,
 } from "./attachment-helpers.js"
+import type JoplinAPIClient from "../joplin-api-client.js"
+import type { UploadStore } from "../upload-store.js"
 import type { JoplinResource } from "./attachment-helpers.js"
 import BaseTool, { ToolError } from "./base-tool.js"
 import type { JoplinNote } from "./base-tool.js"
@@ -16,18 +18,33 @@ type AttachFileOptions = {
   filename?: string | undefined
   source_url?: string | undefined
   data_base64?: string | undefined
+  upload_id?: string | undefined
   mime_type?: string | undefined
 }
 
 class AttachFile extends BaseTool {
+  private readonly uploads: UploadStore | undefined
+
+  constructor(apiClient: JoplinAPIClient, uploads?: UploadStore) {
+    super(apiClient)
+    this.uploads = uploads
+  }
+
   async call(options: AttachFileOptions): Promise<string> {
     const idError = this.validateId(options?.note_id, "note")
     if (idError) return idError
 
-    const { source_url, data_base64 } = options
-    if (!source_url === !data_base64) {
+    const { source_url, data_base64, upload_id } = options
+    if ([source_url, data_base64, upload_id].filter(Boolean).length !== 1) {
       throw new ToolError(
-        "Provide exactly one source: source_url (a public http/https link, best for anything but tiny files) or data_base64 (small files only).",
+        "Provide exactly one source: upload_id (from the server's POST /upload endpoint), source_url (a public http/https link) or data_base64 (tiny files only).",
+      )
+    }
+
+    const upload = upload_id ? this.uploads?.get(upload_id) : undefined
+    if (upload_id && !upload) {
+      throw new ToolError(
+        `Upload "${upload_id}" not found. Uploads expire after 15 minutes and can be used once; upload the file again.`,
       )
     }
 
@@ -43,13 +60,16 @@ class AttachFile extends BaseTool {
 
       const remote = source_url ? await fetchRemoteFile(source_url) : undefined
       const data =
-        remote?.data ?? new Uint8Array(Buffer.from((data_base64 ?? "").replace(/^data:[^,]*,/, ""), "base64"))
+        upload?.data ??
+        remote?.data ??
+        new Uint8Array(Buffer.from((data_base64 ?? "").replace(/^data:[^,]*,/, ""), "base64"))
       if (data.byteLength === 0) throw new ToolError("The file is empty.")
       if (data.byteLength > MAX_FILE_BYTES)
         throw new ToolError(`The file is over the ${formatSize(MAX_FILE_BYTES)} limit.`)
 
-      const filename = cleanFilename(options.filename ?? remote?.name ?? "")
-      const mime = options.mime_type || mimeFromFilename(filename) || remote?.mime || "application/octet-stream"
+      const filename = cleanFilename(options.filename ?? upload?.filename ?? remote?.name ?? "")
+      const mime =
+        options.mime_type || mimeFromFilename(filename) || upload?.mime || remote?.mime || "application/octet-stream"
 
       const created = (
         await this.apiClient.postFile<JoplinResource>(
@@ -74,6 +94,8 @@ class AttachFile extends BaseTool {
         },
         () => undefined,
       )
+
+      if (upload_id) this.uploads?.delete(upload_id)
 
       return [
         `✅ Attached "${filename}" (${mime}, ${formatSize(data.byteLength)}) to note "${note.title}"`,

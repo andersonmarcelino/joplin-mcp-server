@@ -23,6 +23,7 @@ import {
 } from "./lib/tools/index.js"
 import type { AttachFileOptions } from "./lib/tools/attach-file.js"
 import type { AttachmentContent } from "./lib/tools/download-attachment.js"
+import { type UploadInfo, UploadStore } from "./lib/upload-store.js"
 
 export type JoplinServerConfig = {
   host: string
@@ -35,6 +36,7 @@ export class JoplinServerManager {
   private apiClient: JoplinAPIClient
   private config: JoplinServerConfig
   private connected: boolean = false
+  private readonly uploads = new UploadStore()
   private tools: {
     listNotebooks: ListNotebooks
     searchNotes: SearchNotes
@@ -78,7 +80,7 @@ export class JoplinServerManager {
       editNoteTags: new EditNoteTags(this.apiClient),
       listNoteAttachments: new ListNoteAttachments(this.apiClient),
       downloadAttachment: new DownloadAttachment(this.apiClient),
-      attachFile: new AttachFile(this.apiClient),
+      attachFile: new AttachFile(this.apiClient, this.uploads),
     }
   }
 
@@ -230,6 +232,11 @@ export class JoplinServerManager {
   async attachFile(params: AttachFileOptions): Promise<string> {
     await this.ensureConnected()
     return await this.tools.attachFile.call(params)
+  }
+
+  /** Hold a file sent to POST /upload until attach_file uses it. Throws UploadStoreFullError when full. */
+  storeUpload(data: Uint8Array, filename: string, mime: string): UploadInfo {
+    return this.uploads.put(data, filename, mime)
   }
 
   async sync(): Promise<string> {
