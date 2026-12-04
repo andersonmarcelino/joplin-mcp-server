@@ -11,6 +11,7 @@ import EditNoteTags from "./edit-note-tags.js"
 import ListNoteAttachments from "./list-note-attachments.js"
 import ListNotebooks from "./list-notebooks.js"
 import ListTags from "./list-tags.js"
+import PrepareUpload from "./prepare-upload.js"
 import ReadMultiNote from "./read-multi-note.js"
 import ReadNote from "./read-note.js"
 import ReadNotebook from "./read-notebook.js"
@@ -29,6 +30,7 @@ export {
   ListNoteAttachments,
   ListNotebooks,
   ListTags,
+  PrepareUpload,
   ReadMultiNote,
   ReadNote,
   ReadNotebook,

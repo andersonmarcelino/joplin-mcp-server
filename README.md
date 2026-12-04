@@ -318,6 +318,12 @@ curl -F file=@ticket.pdf http://localhost:3000/upload
 curl --data-binary @ticket.pdf "http://localhost:3000/upload?filename=ticket.pdf&note_id=58a0a29f68bc4141b49c99f5d367638a"
 ```
 
+An agent with a shell can also call `prepare_upload` with a note ID. It answers with a one-time link and a ready
+`curl` command, so the agent needs no instructions or API key of its own. The link (`/upload/<token>`) is the
+permission: it sends one file to that note within 15 minutes. Behind an auth proxy, let `/upload/<32 hex>` through
+without the key, and set `JOPLIN_MCP_PUBLIC_URL` (e.g. `https://mcp.example.com`) so the link has the address
+clients use.
+
 The answer is JSON with the `upload_id`. Uploads stay in memory only (nothing is written to disk), expire
 after 15 minutes, can be used once, and are capped at 25 MB each and 200 MB in total. The endpoint has no
 authentication of its own, like `/mcp`: put the same auth proxy in front of both before exposing the server.

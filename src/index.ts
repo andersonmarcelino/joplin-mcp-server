@@ -142,7 +142,13 @@ async function setupConnection(): Promise<{ host: string; port: number; sidecar:
 // Main startup logic
 async function main(): Promise<void> {
   const { host, port, sidecar } = await setupConnection()
-  const manager = initializeJoplinManager({ host, port, token: joplinToken, sidecar })
+  const manager = initializeJoplinManager({
+    host,
+    port,
+    token: joplinToken,
+    sidecar,
+    publicUrl: process.env.JOPLIN_MCP_PUBLIC_URL,
+  })
 
   if (isHttpMode) {
     process.stderr.write("Starting HTTP transport mode...\n")

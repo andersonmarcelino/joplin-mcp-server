@@ -15,6 +15,7 @@ import {
   ListNoteAttachments,
   ListNotebooks,
   ListTags,
+  PrepareUpload,
   ReadMultiNote,
   ReadNote,
   ReadNotebook,
@@ -30,6 +31,8 @@ export type JoplinServerConfig = {
   port: number
   token: string
   sidecar?: JoplinSidecar
+  /** The address clients reach this server at, for upload links. Behind a proxy the server cannot see it. */
+  publicUrl?: string | undefined
 }
 
 export class JoplinServerManager {
@@ -54,6 +57,7 @@ export class JoplinServerManager {
     listNoteAttachments: ListNoteAttachments
     downloadAttachment: DownloadAttachment
     attachFile: AttachFile
+    prepareUpload: PrepareUpload
   }
 
   constructor(config: JoplinServerConfig) {
@@ -81,6 +85,7 @@ export class JoplinServerManager {
       listNoteAttachments: new ListNoteAttachments(this.apiClient),
       downloadAttachment: new DownloadAttachment(this.apiClient),
       attachFile: new AttachFile(this.apiClient, this.uploads),
+      prepareUpload: new PrepareUpload(this.apiClient, this.uploads, config.publicUrl),
     }
   }
 
@@ -237,6 +242,19 @@ export class JoplinServerManager {
   /** Hold a file sent to POST /upload until attach_file uses it. Throws UploadStoreFullError when full. */
   storeUpload(data: Uint8Array, filename: string, mime: string): UploadInfo {
     return this.uploads.put(data, filename, mime)
+  }
+
+  async prepareUpload(params: { note_id: string }): Promise<string> {
+    await this.ensureConnected()
+    return await this.tools.prepareUpload.call(params)
+  }
+
+  uploadLinkNote(token: string): string | undefined {
+    return this.uploads.getLink(token)?.noteId
+  }
+
+  closeUploadLink(token: string): void {
+    this.uploads.deleteLink(token)
   }
 
   async sync(): Promise<string> {

@@ -32,6 +32,7 @@ const EXPECTED_TOOLS = [
   "list_note_attachments",
   "list_notebooks",
   "list_tags",
+  "prepare_upload",
   "read_multinote",
   "read_note",
   "read_notebook",
@@ -60,7 +61,7 @@ describe("Joplin MCP server (somamcp)", () => {
     await client.close()
   })
 
-  it("lists the 17 Joplin tools, without somamcp's info tool", async () => {
+  it("lists the 18 Joplin tools, without somamcp's info tool", async () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(EXPECTED_TOOLS)
   })
