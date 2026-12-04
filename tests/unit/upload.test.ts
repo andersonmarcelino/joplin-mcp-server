@@ -5,7 +5,7 @@ import JoplinAPIClient from "../../src/lib/joplin-api-client.js"
 import AttachFile from "../../src/lib/tools/attach-file.js"
 import { ToolError } from "../../src/lib/tools/base-tool.js"
 import { UploadStore, UploadStoreFullError } from "../../src/lib/upload-store.js"
-import { handleUpload, type UploadTarget } from "../../src/upload-route.js"
+import { handleLinkUpload, handleUpload, type UploadTarget } from "../../src/upload-route.js"
 
 const mockApiClient = {
   get: vi.fn(),
@@ -46,11 +46,21 @@ describe("UploadStore", () => {
 })
 
 describe("handleUpload", () => {
-  let target: UploadTarget & { storeUpload: ReturnType<typeof vi.fn>; attachFile: ReturnType<typeof vi.fn> }
+  let target: UploadTarget & {
+    storeUpload: ReturnType<typeof vi.fn>
+    attachFile: ReturnType<typeof vi.fn>
+    uploadLinkNote: ReturnType<typeof vi.fn>
+    closeUploadLink: ReturnType<typeof vi.fn>
+  }
   const info = { upload_id: "u1", filename: "ticket.pdf", mime: "application/pdf", size: 4, expires_in_seconds: 900 }
 
   beforeEach(() => {
-    target = { storeUpload: vi.fn().mockReturnValue(info), attachFile: vi.fn() }
+    target = {
+      storeUpload: vi.fn().mockReturnValue(info),
+      attachFile: vi.fn(),
+      uploadLinkNote: vi.fn(),
+      closeUploadLink: vi.fn(),
+    }
   })
 
   const post = (path: string, init: RequestInit): Promise<Response> =>
@@ -106,6 +116,65 @@ describe("handleUpload", () => {
     const response = await post(`/upload?filename=ticket.pdf&note_id=${NOTE_ID}`, { body: "%PDF" })
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ upload_id: "u1", attached: false, error: "Note not found" })
+  })
+})
+
+describe("handleLinkUpload", () => {
+  const TOKEN = "0123456789abcdef0123456789abcdef"
+  const info = { upload_id: "u1", filename: "shot.png", mime: "image/png", size: 4, expires_in_seconds: 900 }
+  let target: UploadTarget & Record<string, ReturnType<typeof vi.fn>>
+
+  beforeEach(() => {
+    target = {
+      storeUpload: vi.fn().mockReturnValue(info),
+      attachFile: vi.fn().mockResolvedValue("✅ Attached"),
+      uploadLinkNote: vi.fn(),
+      closeUploadLink: vi.fn(),
+    }
+  })
+
+  const post = (path: string, body: BodyInit): Promise<Response> =>
+    handleLinkUpload(new Request(`http://joplin.test${path}`, { method: "POST", body }), target)
+
+  it("attaches to the link's note and closes the link", async () => {
+    target.uploadLinkNote.mockReturnValue(NOTE_ID)
+    const form = new FormData()
+    form.append("file", new Blob(["\x89PNG"], { type: "image/png" }), "shot.png")
+    const response = await post(`/upload/${TOKEN}`, form)
+    expect(response.status).toBe(200)
+    expect(target.attachFile).toHaveBeenCalledWith({ note_id: NOTE_ID, upload_id: "u1" })
+    expect(target.closeUploadLink).toHaveBeenCalledWith(TOKEN)
+  })
+
+  it("ignores a note_id in the query: the link decides the note", async () => {
+    target.uploadLinkNote.mockReturnValue(NOTE_ID)
+    await post(`/upload/${TOKEN}?filename=a.txt&note_id=ffffffffffffffffffffffffffffffff`, "hi")
+    expect(target.attachFile).toHaveBeenCalledWith({ note_id: NOTE_ID, upload_id: "u1" })
+  })
+
+  it("refuses an unknown or expired link", async () => {
+    target.uploadLinkNote.mockReturnValue(undefined)
+    expect((await post(`/upload/${TOKEN}?filename=a.txt`, "hi")).status).toBe(404)
+    expect(target.storeUpload).not.toHaveBeenCalled()
+  })
+
+  it("keeps the link open when attaching fails", async () => {
+    target.uploadLinkNote.mockReturnValue(NOTE_ID)
+    target.attachFile.mockRejectedValue(new ToolError("Joplin is not available"))
+    expect((await post(`/upload/${TOKEN}?filename=a.txt`, "hi")).status).toBe(400)
+    expect(target.closeUploadLink).not.toHaveBeenCalled()
+  })
+})
+
+describe("UploadStore links", () => {
+  it("hands out a link that expires", () => {
+    let now = 0
+    const store = new UploadStore(1_000, 1024, () => now)
+    const { token } = store.createLink(NOTE_ID)
+    expect(token).toMatch(/^[a-f0-9]{32}$/)
+    expect(store.getLink(token)?.noteId).toBe(NOTE_ID)
+    now = 1_000
+    expect(store.getLink(token)).toBeUndefined()
   })
 })
 

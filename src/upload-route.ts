@@ -7,6 +7,9 @@ import { type UploadInfo, UploadStoreFullError } from "./lib/upload-store.js"
 type UploadTarget = {
   storeUpload(data: Uint8Array, filename: string, mime: string): UploadInfo
   attachFile(params: AttachFileOptions): Promise<string>
+  /** The note an upload link sends to, or undefined when the link is unknown or expired. */
+  uploadLinkNote(token: string): string | undefined
+  closeUploadLink(token: string): void
 }
 
 /** Room for the multipart boundaries and headers around a file at the size limit. */
@@ -64,7 +67,28 @@ const tooLarge = (): Response => json(413, { error: `The file is over the ${MAX_
  * or a multipart form with a `file` field (`curl -F file=@ticket.pdf`). With `?note_id=` the file is also
  * attached to that note right away. The answer is JSON with the `upload_id` to pass to attach_file.
  */
-const handleUpload = async (request: Request, target: UploadTarget): Promise<Response> => {
+const handleUpload = (request: Request, target: UploadTarget): Promise<Response> =>
+  receiveUpload(request, target, new URL(request.url).searchParams.get("note_id") ?? undefined)
+
+/**
+ * POST /upload/<token>: the same upload, through a one-time link from the prepare_upload tool. The link names
+ * the note and is the permission, so the client needs no API key. It closes once the file is attached.
+ */
+const handleLinkUpload = async (request: Request, target: UploadTarget): Promise<Response> => {
+  const token = new URL(request.url).pathname.split("/").pop() ?? ""
+  const noteId = /^[a-f0-9]{32}$/.test(token) ? target.uploadLinkNote(token) : undefined
+  if (!noteId) {
+    return json(404, { error: "This upload link is unknown, used or expired. Ask for a new one with prepare_upload." })
+  }
+  return receiveUpload(request, target, noteId, () => target.closeUploadLink(token))
+}
+
+const receiveUpload = async (
+  request: Request,
+  target: UploadTarget,
+  noteId: string | undefined,
+  onAttached?: () => void,
+): Promise<Response> => {
   const url = new URL(request.url)
   const contentType = request.headers.get("content-type") ?? ""
   const isMultipart = contentType.toLowerCase().startsWith("multipart/form-data")
@@ -113,11 +137,11 @@ const handleUpload = async (request: Request, target: UploadTarget): Promise<Res
     throw error
   }
 
-  const noteId = url.searchParams.get("note_id")
   if (!noteId) return json(200, { ...info, next: "Call attach_file with this upload_id and a note_id." })
 
   try {
     const result = await target.attachFile({ note_id: noteId, upload_id: info.upload_id })
+    onAttached?.()
     return json(200, { ...info, attached: true, result })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error)
@@ -126,5 +150,5 @@ const handleUpload = async (request: Request, target: UploadTarget): Promise<Res
   }
 }
 
-export { handleUpload }
+export { handleLinkUpload, handleUpload }
 export type { UploadTarget }

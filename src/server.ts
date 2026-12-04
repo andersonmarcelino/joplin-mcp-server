@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import { ToolError } from "./lib/tools/index.js"
 import type { JoplinServerManager } from "./server-core.js"
-import { handleUpload } from "./upload-route.js"
+import { handleLinkUpload, handleUpload } from "./upload-route.js"
 
 declare const __VERSION__: `${number}.${number}.${number}`
 
@@ -30,7 +30,7 @@ export type HttpServerOptions = {
 /** The Joplin MCP server, with every tool registered. Both transports serve this same server. */
 // No telemetry: a tool call's input and output are the user's notes, and nothing should copy them to disk.
 export function createJoplinServer(manager: JoplinServerManager): SomaServerInstance {
-  // The `info` introspection tool is left out, so the tool list is exactly Joplin's 17 tools.
+  // The `info` introspection tool is left out, so the tool list is exactly Joplin's 18 tools.
   const server = createServer({
     name: "joplin-mcp-server",
     version: __VERSION__,
@@ -222,9 +222,10 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
   server.addTool({
     name: "attach_file",
     description:
-      "Attach a file to a note and add a link to it at the end of the note. Give exactly one source: upload_id " +
-      "(a file sent to this server's POST /upload, the reliable way for any real file), source_url (a public " +
-      "http/https link) or data_base64 (tiny files only: long base64 written by a model gets corrupted).",
+      "Attach a file to a note and add a link to it at the end of the note. For a file on your own disk, do not " +
+      "use this: call prepare_upload and run the curl command it returns. Here, give exactly one source: " +
+      "upload_id (from an upload already made), source_url (a public http/https link) or data_base64 (tiny files " +
+      "only: long base64 written by a model gets corrupted).",
     parameters: z.object({
       note_id: z.string().describe("ID of the note"),
       filename: z.string().optional().describe("File name with extension, e.g. ticket.pdf"),
@@ -234,6 +235,18 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
       mime_type: z.string().optional().describe("MIME type; guessed from the file name when omitted"),
     }),
     execute: (args) => runWithUserError(() => manager.attachFile(args)),
+  })
+
+  // Add prepare_upload tool
+  server.addTool({
+    name: "prepare_upload",
+    description:
+      "Get a one-time link to send a file straight to a note, with a ready curl command. Use it whenever the file " +
+      "is on a disk you can reach with a shell: the bytes go to the server untouched, with no base64 and no API key.",
+    parameters: z.object({
+      note_id: z.string().describe("ID of the note that gets the file"),
+    }),
+    execute: (args) => runWithUserError(() => manager.prepareUpload(args)),
   })
 
   // Add sync tool
@@ -250,6 +263,15 @@ export function createJoplinServer(manager: JoplinServerManager): SomaServerInst
     path: "/upload",
     protected: false,
     handler: (c) => handleUpload(c.req.raw, manager),
+  })
+
+  // POST /upload/<token>: a one-time link from prepare_upload. The token is the permission, so a proxy that asks
+  // for an API key can let this path through.
+  server.addRoute({
+    method: ["POST", "PUT"],
+    path: "/upload/:token",
+    protected: false,
+    handler: (c) => handleLinkUpload(c.req.raw, manager),
   })
 
   return server
